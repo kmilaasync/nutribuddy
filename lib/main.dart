@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import 'services/product_api.dart';
+import 'pages/product_result_page.dart';
+
 const Color primaryGreen = Color(0xFF142B55);
 const Color lightGreen = Color(0xFFEAF1FC);
 const Color pageBackground = Color(0xFFF5F8FE);
@@ -568,15 +571,78 @@ class ScanPage extends StatelessWidget {
   }
 
   Future<void> scanBarcode(BuildContext context) async {
+    // Buka halaman scanner dan ambil barcode yang terbaca.
     final String? barcode = await Navigator.push<String>(
       context,
-      MaterialPageRoute(builder: (context) => const BarcodeScannerPage()),
+      MaterialPageRoute(
+        builder: (context) => const BarcodeScannerPage(),
+      ),
     );
 
     if (!context.mounted || barcode == null) return;
 
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('Barcode terbaca: $barcode')));
+    // Tampilkan indikator saat aplikasi mencari data produk.
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => const AlertDialog(
+        content: Row(
+          children: [
+            SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            SizedBox(width: 16),
+            Expanded(child: Text('Mencari informasi produk...')),
+          ],
+        ),
+      ),
+    );
+
+    try {
+      // Ambil data produk berdasarkan barcode dari Open Food Facts.
+      final product = await ProductApi.getProductByBarcode(barcode);
+
+      if (!context.mounted) return;
+
+      // Tutup indikator loading.
+      Navigator.of(context, rootNavigator: true).pop();
+
+      if (product == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Produk tidak ditemukan. Silakan gunakan foto label gizi.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      // Tampilkan halaman hasil produk.
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (context) => ProductResultPage(
+            barcode: barcode,
+            product: product,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+
+      // Tutup indikator loading jika permintaan API gagal.
+      Navigator.of(context, rootNavigator: true).pop();
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal mengambil data produk: $e'),
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    }
   }
 
   @override
