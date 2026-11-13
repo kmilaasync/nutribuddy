@@ -51,10 +51,11 @@ class ProductResultPage extends StatelessWidget {
     return null;
   }
 
-  // Open Food Facts API v3 mengembalikan nutrisi sebagai map datar
-  // `nutriments` (mis. sugars: 56.3, sugars_100g, sugars_unit: "g"),
-  // bukan `nutrition.aggregated_set.nutrients`. Format lama tetap
-  // didukung sebagai fallback bila suatu saat API mengembalikannya.
+  // FatSecret dipetakan ke map datar `nutriments` per 100 g
+  // (mis. sugars_100g: 56.3, sugars_unit: "g") oleh
+  // `FatSecretApi.toProductMap`, supaya halaman ini tidak perlu diubah.
+  // Format lama (map `nutrition.aggregated_set.nutrients`) tetap
+  // didukung sebagai fallback.
   Map<String, dynamic> get nutrition {
     final nutriments = product['nutriments'];
 
@@ -80,7 +81,8 @@ class ProductResultPage extends StatelessWidget {
   }
 
   String get nutritionPer {
-    // Nilai `nutriments` dari Open Food Facts dinyatakan per 100 g.
+    // Nilai `nutriments` dinyatakan per 100 g (dikonversi di
+    // `FatSecretApi.toProductMap` dari sajian FatSecret).
     if (product['nutriments'] is Map &&
         (product['nutriments'] as Map).isNotEmpty) {
       return '100 g';
