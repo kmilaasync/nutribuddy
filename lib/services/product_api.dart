@@ -12,7 +12,7 @@ class ProductApi {
       {
         'fields':
             'code,product_name,generic_name,brands,quantity,'
-            'selected_images,nutrition,ingredients_text,'
+            'selected_images,nutriments,nutrition,ingredients_text,'
             'allergens,completeness',
         'lc': 'id',
         'cc': 'id',
