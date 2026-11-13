@@ -51,7 +51,17 @@ class ProductResultPage extends StatelessWidget {
     return null;
   }
 
+  // Open Food Facts API v3 mengembalikan nutrisi sebagai map datar
+  // `nutriments` (mis. sugars: 56.3, sugars_100g, sugars_unit: "g"),
+  // bukan `nutrition.aggregated_set.nutrients`. Format lama tetap
+  // didukung sebagai fallback bila suatu saat API mengembalikannya.
   Map<String, dynamic> get nutrition {
+    final nutriments = product['nutriments'];
+
+    if (nutriments is Map && nutriments.isNotEmpty) {
+      return Map<String, dynamic>.from(nutriments);
+    }
+
     final data = product['nutrition'];
 
     if (data is Map) {
@@ -70,6 +80,12 @@ class ProductResultPage extends StatelessWidget {
   }
 
   String get nutritionPer {
+    // Nilai `nutriments` dari Open Food Facts dinyatakan per 100 g.
+    if (product['nutriments'] is Map &&
+        (product['nutriments'] as Map).isNotEmpty) {
+      return '100 g';
+    }
+
     final data = product['nutrition'];
 
     if (data is Map) {
@@ -93,6 +109,17 @@ class ProductResultPage extends StatelessWidget {
       if (value != null) {
         return '$value${unit.toString().isNotEmpty ? ' $unit' : ''}';
       }
+    }
+
+    // Format datar `nutriments`: nilai ada di `{key}_value`
+    // (atau `{key}_100g`, atau langsung `{key}`), satuan di `{key}_unit`.
+    final value = nutrition['${key}_value'] ??
+        nutrition['${key}_100g'] ??
+        item;
+    final unit = nutrition['${key}_unit'] ?? '';
+
+    if (value != null) {
+      return '$value${unit.toString().isNotEmpty ? ' $unit' : ''}';
     }
 
     return 'Tidak tersedia';
