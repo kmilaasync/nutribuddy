@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
-import 'services/product_api.dart';
+import 'services/fatsecret_api.dart';
 import 'pages/product_result_page.dart';
 
 const Color primaryGreen = Color(0xFF142B55);
@@ -601,8 +601,8 @@ class ScanPage extends StatelessWidget {
     );
 
     try {
-      // Ambil data produk berdasarkan barcode dari Open Food Facts.
-      final product = await ProductApi.getProductByBarcode(barcode);
+      // Ambil data produk berdasarkan barcode dari FatSecret.
+      final product = await FatSecretApi.getProductByBarcode(barcode);
 
       if (!context.mounted) return;
 
