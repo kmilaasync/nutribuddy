@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nutribuddy/services/fatsecret_api.dart';
+import 'package:nutribuddy/services/foodbase_api.dart';
 
 // Contoh respons asli FatSecret (dari dokumentasi Postman resmi):
 // food.get v5 "Colby Cheese" dan food/barcode/find-by-id/v2
@@ -181,6 +182,96 @@ void main() {
       expect((product['nutriments'] as Map).isEmpty, isTrue);
       // FatSecret tidak menyediakan komposisi bahan.
       expect(product['ingredients_text'], '');
+    });
+  });
+
+  group('FoodBaseApi.parseProduct', () {
+    test('record Nutella asli: nama + merek', () {
+      final record = <String, dynamic>{
+        'id': '2fc13a3b-1913-5ab6-d2c7-8c09b56f93bb',
+        'barcode': '3017620422003',
+        'source': 'openfoodfacts',
+        'name_default': 'Nutella',
+        'brand': 'Ferrero',
+        'nutriscore': 'e',
+      };
+
+      final product = FoodBaseApi.parseProduct(record);
+
+      expect(product, isNotNull);
+      expect(product!['name'], 'Nutella');
+      expect(product['brand'], 'Ferrero');
+    });
+
+    test('tanpa merek: brand null, nama tetap ada (Indomie)', () {
+      final record = <String, dynamic>{
+        'barcode': '0089686120714',
+        'name_default': 'Indomie instant noodles fried noodles',
+        'brand': null,
+      };
+
+      final product = FoodBaseApi.parseProduct(record);
+
+      expect(product, isNotNull);
+      expect(product!['name'], 'Indomie instant noodles fried noodles');
+      expect(product['brand'], isNull);
+    });
+
+    test('tanpa nama: null', () {
+      expect(
+        FoodBaseApi.parseProduct(<String, dynamic>{'brand': 'X'}),
+        isNull,
+      );
+      expect(
+        FoodBaseApi.parseProduct(
+          <String, dynamic>{'name_default': '   ', 'brand': 'X'},
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('FatSecretApi.firstFoodId', () {
+    test('food berupa list: ambil yang pertama', () {
+      final result = <String, dynamic>{
+        'foods': {
+          'food': [
+            {'food_id': '33691', 'food_name': 'Colby Cheese'},
+            {'food_id': '54835', 'food_name': 'Cherry Coke Zero (Can)'},
+          ],
+          'max_results': '5',
+          'total_results': '2',
+        },
+      };
+
+      expect(FatSecretApi.firstFoodId(result), '33691');
+    });
+
+    test('food berupa satu map: pakai itu', () {
+      final result = <String, dynamic>{
+        'foods': {
+          'food': {'food_id': '123', 'food_name': 'Nutella'},
+          'total_results': '1',
+        },
+      };
+
+      expect(FatSecretApi.firstFoodId(result), '123');
+    });
+
+    test('tidak ada hasil / error: null', () {
+      expect(
+        FatSecretApi.firstFoodId(<String, dynamic>{
+          'foods': {'food': [], 'total_results': '0'},
+        }),
+        isNull,
+      );
+      expect(
+        FatSecretApi.firstFoodId(<String, dynamic>{
+          'error': {'code': 21, 'message': 'Invalid IP address detected'},
+        }),
+        isNull,
+      );
+      expect(FatSecretApi.firstFoodId(<String, dynamic>{}), isNull);
     });
   });
 }
