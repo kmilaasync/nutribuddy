@@ -1,17 +1,143 @@
-# nutribuddy
+# NutriBuddy
 
-A new Flutter project.
+Aplikasi skripsi **Kamila Nahariyati**: pemindai barcode kemasan makanan —
+scan barcode, lalu lihat kandungan gizi, komposisi, dan takaran gula produknya.
+Dibangun dengan Flutter, untuk **Android**.
 
-## Getting Started
+> Status: tahap pengembangan. Fitur scan barcode sudah jalan end-to-end lewat
+> rantai FoodBase → FatSecret (lihat [Cara Kerja](#cara-kerja)).
 
-This project is a starting point for a Flutter application.
+## Fitur
 
-A few resources to get you started if this is your first Flutter project:
+| Fitur | Status |
+|---|---|
+| Scan Barcode (kamera) → info gizi | ✅ Jalan |
+| Halaman Hasil Produk: tabel nutrisi per 100 g (energi, karbohidrat, gula, lemak, lemak jenuh, protein, natrium), foto produk, merek, Data Quality Indicator | ✅ Jalan |
+| Beranda: jalan pintas Mulai Scan, Foto Label, Riwayat | ✅ Jalan |
+| Foto Label Gizi (OCR label kemasan) | 🚧 Segera hadir (saat ini hanya snackbar) |
+| Input Manual | 🚧 Segera hadir (saat ini hanya snackbar) |
+| Pilih dari Galeri | 🚧 Baru preview foto, belum diproses |
+| Riwayat pemindaian | 🚧 Masih simulasi — hasil scan nyata belum disimpan |
+| Nutrition Grade A–E & Nutrition Traffic Light | 🚧 Belum dibangun |
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+Platform: **Android saja** (belum ada folder `ios/`).
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Cara Kerja
+
+Alur setiap scan barcode (EAN-13 / UPC):
+
+1. **Scan** — `mobile_scanner` membaca barcode dari kamera.
+2. **Jalur langsung (Premier)** — barcode dicari di FatSecret lewat
+   `food/barcode/find-by-id/v2`. Endpoint ini Premier-exclusive; akun
+   Basic (gratis) tidak bisa memakainya, jadi bila gagal lanjut ke langkah 3.
+3. **Rantai fallback (Basic)** — FoodBase mengubah barcode jadi nama +
+   merek produk → nama dicari gizinya di FatSecret (`foods/search/v5`,
+   scope `basic`) → detail gizi diambil lewat `food/v5`.
+4. **Pemetaan** — hasil dipetakan ke format yang sama (nama, merek,
+   foto, `nutriments` per 100 g) dan ditampilkan di `ProductResultPage`.
+
+Yang dipakai dari FoodBase **hanya nama + merek** — angka gizi tetap 100%
+dari FatSecret.
+
+Catatan pemetaan:
+
+- FatSecret mengembalikan gizi **per sajian**, bukan per 100 g. Kode memakai
+  sajian "100 g"/"100 ml" bila ada, kalau tidak dikonversi dari sajian
+  bermetrik gram (`metric_serving_unit: g`, ml dianggap ≈ g).
+- Natrium FatSecret dalam mg, dikonversi ke gram.
+- FatSecret **tidak menyediakan komposisi bahan / alergen**, jadi
+  `ingredients_text` kosong dan Data Quality Indicator maksimal 4/5.
+
+## Teknologi
+
+- Flutter (SDK `^3.13.7`, teruji di Flutter 3.50.0 / Dart 3.14.0)
+- `mobile_scanner ^7.0.0` — scan barcode dari kamera
+- `image_picker ^1.2.4` — pilih foto dari galeri
+- `http ^1.6.0` — panggil API
+- API: [FatSecret Platform API](https://platform.fatsecret.com/) (data gizi),
+  [FoodBase Barcode Lookup API](https://foodbase.dev/barcode-lookup-api/)
+  (barcode → nama produk)
+
+## Struktur Proyek
+
+```
+lib/
+├── main.dart                        # Shell + semua halaman (Beranda, Scan,
+│                                    # Riwayat, Profil, BarcodeScannerPage)
+├── services/
+│   ├── fatsecret_api.dart           # OAuth2 + barcode/search/detail FatSecret,
+│   │                                # pemetaan ke format halaman hasil
+│   └── foodbase_api.dart            # Resolver barcode -> nama + merek
+└── pages/
+    └── product_result_page.dart     # Halaman hasil: tabel nutrisi, foto,
+                                     # Data Quality Indicator
+test/
+└── fatsecret_api_test.dart          # Tes pemetaan (tanpa kredensial/jaringan)
+```
+
+## Menjalankan
+
+### Prasyarat
+
+- Flutter SDK (`sdk: ^3.13.7`)
+- Perangkat / emulator Android
+- API key (lihat bawah) — **jangan pernah di-hardcode / di-commit**
+
+### API key yang dibutuhkan
+
+| Key | Didapat di | Keterangan |
+|---|---|---|
+| `FATSECRET_CLIENT_ID` + `FATSECRET_CLIENT_SECRET` | [platform.fatsecret.com](https://platform.fatsecret.com/) | OAuth 2.0 client credentials, `scope=basic`. Endpoint barcode butuh scope `barcode` (Premier); akun Basic memakai rantai fallback dan wajib whitelist IP (perubahan whitelist aktif maks. 24 jam). |
+| `FOODBASE_API_KEY` | [foodbase.dev](https://foodbase.dev/) | Free 100 request/hari, tanpa kartu kredit. |
+
+### Langkah
+
+```bash
+git clone https://github.com/kmilaasync/nutribuddy.git
+cd nutribuddy
+flutter pub get
+flutter run \
+  --dart-define=FATSECRET_CLIENT_ID=xxx \
+  --dart-define=FATSECRET_CLIENT_SECRET=yyy \
+  --dart-define=FOODBASE_API_KEY=zzz
+```
+
+Izin Android yang dipakai: `INTERNET` + `CAMERA`
+(`android/app/src/main/AndroidManifest.xml`).
+
+## Pengujian
+
+```bash
+flutter analyze
+flutter test test/fatsecret_api_test.dart
+```
+
+Tes pemetaan memakai contoh respons asli dari dokumentasi FatSecret
+(Colby Cheese, Cherry Coke Zero) dan record FoodBase (Nutella) — jalan
+tanpa kredensial dan tanpa jaringan.
+
+Produk yang sudah dites live:
+
+| Barcode | Produk | Hasil |
+|---|---|---|
+| `3017620422003` | Nutella (Ferrero) | ✅ Ketemu |
+| `0089686120714` | Indomie Mi Goreng (ekspor) | ✅ Ketemu |
+
+## Keterbatasan yang diketahui
+
+- Produk lokal Indonesia (kode `899...`) belum tentu ada di katalog
+  FoodBase / FatSecret — demo dengan produk yang sudah dites di atas.
+- Belum ada filter format barcode: QR / kode non-EAN ikut dikirim ke API
+  dan berakhir 404.
+- Belum ada `errorBuilder` kamera: izin kamera ditolak menampilkan error
+  mentah dari plugin.
+- Riwayat belum tersimpan — belum ada database lokal.
+- Versi web: scanner butuh `zxing-wasm` dari CDN jsDelivr; aplikasi ini
+  ditargetkan untuk Android.
+
+## Kontributor
+
+- **Kamila Nahariyati** ([@kmilaasync](https://github.com/kmilaasync)) —
+  pemilik repo, aplikasi skripsi
+- **Fuji Rohan Dhika Lahas** ([@TheFoolByte](https://github.com/TheFoolByte)) —
+  kontributor
