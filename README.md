@@ -134,10 +134,3 @@ Produk yang sudah dites live:
 - Riwayat belum tersimpan — belum ada database lokal.
 - Versi web: scanner butuh `zxing-wasm` dari CDN jsDelivr; aplikasi ini
   ditargetkan untuk Android.
-
-## Kontributor
-
-- **Kamila Nahariyati** ([@kmilaasync](https://github.com/kmilaasync)) —
-  pemilik repo, aplikasi skripsi
-- **Fuji Rohan Dhika Lahas** ([@TheFoolByte](https://github.com/TheFoolByte)) —
-  kontributor
