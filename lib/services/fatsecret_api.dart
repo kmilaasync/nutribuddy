@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'foodbase_api.dart';
+import 'openfoodfacts_api.dart';
 
-/// Sumber data gizi NutriBuddy: **FatSecret Platform API**.
+/// Sumber data gizi NutriBuddy: **FatSecret Platform API** (utama),
+/// dengan **Open Food Facts** sebagai fallback terakhir.
 ///
-/// Menggantikan Open Food Facts sepenuhnya. Alur per scan:
+/// Alur per scan:
 /// 1. Minta access token OAuth 2.0 (client credentials) ke
 ///    `oauth.fatsecret.com/connect/token`, di-cache sampai hampir kedaluwarsa.
 /// 2. Coba cari produk lewat barcode (GTIN-13) ke
@@ -24,6 +26,12 @@ import 'foodbase_api.dart';
 ///    foto, dan `nutriments` per 100 g.
 ///    (Bila akun nanti naik ke Premier, langkah 2 langsung berhasil
 ///    dan rantai fallback tidak terpakai.)
+/// 6. Bila FatSecret tetap tidak menemukan produk, coba
+///    `OpenFoodFactsApi` langsung by barcode. OFF adalah fallback
+///    TERAKHIR karena datanya disumbang pengguna (kualitas tidak
+///    seragam), tapi cakupannya produk lokal Indonesia (kode 899...)
+///    yang FatSecret belum tentu punya — mis. Teh Botol Sosro
+///    original dan Kopiko / Torabika Cappuccino.
 ///
 /// CATATAN:
 /// - FatSecret mengembalikan gizi **per sajian** (`servings`), bukan per
@@ -58,7 +66,9 @@ class FatSecretApi {
   ///
   /// Urutan: (1) endpoint barcode FatSecret — langsung berhasil bila
   /// akun Premier; (2) rantai fallback FoodBase -> `foods/search/v5`
-  /// -> `food/v5`, yang jalan di akun Basic.
+  /// -> `food/v5`, yang jalan di akun Basic; (3) Open Food Facts
+  /// langsung by barcode — jaring pengaman terakhir untuk produk
+  /// lokal yang tidak ada di FatSecret.
   static Future<Map<String, dynamic>?> getProductByBarcode(
     String barcode,
   ) async {
@@ -77,28 +87,28 @@ class FatSecretApi {
       _toGtin13(barcode),
     );
 
-    if (resolved == null) {
-      return null;
+    if (resolved != null) {
+      final name = resolved['name']!;
+      final brand = resolved['brand'];
+      final query =
+          (brand == null || brand.isEmpty) ? name : '$brand $name';
+
+      final foodId = await _searchFoodId(token, query);
+
+      if (foodId != null) {
+        final food = await _getFoodById(token, foodId);
+
+        if (food != null) {
+          return toProductMap(food, barcode);
+        }
+      }
     }
 
-    final name = resolved['name']!;
-    final brand = resolved['brand'];
-    final query =
-        (brand == null || brand.isEmpty) ? name : '$brand $name';
-
-    final foodId = await _searchFoodId(token, query);
-
-    if (foodId == null) {
-      return null;
-    }
-
-    final food = await _getFoodById(token, foodId);
-
-    if (food == null) {
-      return null;
-    }
-
-    return toProductMap(food, barcode);
+    // 3. Fallback terakhir: Open Food Facts langsung by barcode —
+    // cakupan produk lokal Indonesia (kode 899...) yang FatSecret
+    // belum tentu punya. Dipanggil terakhir karena data OFF
+    // disumbang pengguna (kualitas tidak seragam).
+    return OpenFoodFactsApi.getProductByBarcode(barcode);
   }
 
   /// Jalur langsung: `food/barcode/find-by-id/v2`.
