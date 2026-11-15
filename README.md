@@ -137,8 +137,8 @@ Produk yang sudah dites live:
 |---|---|---|
 | `3017620422003` | Nutella (Ferrero) | ✅ Ketemu |
 | `0089686120714` | Indomie Mi Goreng (ekspor) | ✅ Ketemu |
-| `8996006858016` | Teh Botol Sosro original | ✅ Ketemu (lewat OFF) |
-| `8996001414002` | Kopiko / Torabika Cappuccino | ✅ Ketemu (lewat OFF) |
+| `8996006858016` | Teh Botol Sosro original | ✅ Ketemu (lewat OpenFood) |
+| `8996001414002` | Kopiko / Torabika Cappuccino | ✅ Ketemu (lewat OpenFood) |
 
 ## Keterbatasan yang diketahui
 
