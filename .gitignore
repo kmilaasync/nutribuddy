@@ -1,3 +1,8 @@
+# API keys — JANGAN PERNAH DI-COMMIT.
+# Isi key asli di secrets.json (lokal saja, lihat secrets.example.json).
+# File ini dibaca aplikasi lewat --dart-define-from-file=secrets.json.
+secrets.json
+
 # Miscellaneous
 *.class
 *.log
