@@ -762,37 +762,10 @@ class ScanPage extends StatelessWidget {
   /// Barcode -> lookup langsung; nama -> cari di FatSecret, pilih
   /// dari daftar hasil, lalu tampilkan detailnya.
   Future<void> showManualInput(BuildContext context) async {
-    final controller = TextEditingController();
-
     final input = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Input Manual'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textInputAction: TextInputAction.search,
-          decoration: const InputDecoration(
-            hintText: 'Barcode (13 digit) atau nama produk',
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(controller.text),
-            child: const Text('Cari'),
-          ),
-        ],
-      ),
+      builder: (_) => const _ManualInputDialog(),
     );
-
-    controller.dispose();
 
     if (!context.mounted || input == null) return;
 
@@ -2082,6 +2055,61 @@ class _BarcodeScannerPageState extends State<BarcodeScannerPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Dialog Input Manual.
+///
+/// PENTING: [TextEditingController] harus dimiliki widget ini sendiri dan
+/// di-dispose di [State.dispose] — BUKAN di-dispose pemanggil setelah
+/// `showDialog` selesai. `showDialog` selesai saat dialog di-pop, tapi
+/// rutenya masih menganimasikan keluar (~300 ms) dan TextField di dalamnya
+/// masih hidup; dispose di saat itu membuat TextField memakai controller
+/// yang sudah mati ("used after being disposed"), dan error itu merusak
+/// element tree sampai memicu assertion `_dependents.isEmpty`
+/// (layar merah — dites 21 Nov 2026, lihat
+/// test/manual_input_red_screen_test.dart).
+class _ManualInputDialog extends StatefulWidget {
+  const _ManualInputDialog();
+
+  @override
+  State<_ManualInputDialog> createState() => _ManualInputDialogState();
+}
+
+class _ManualInputDialogState extends State<_ManualInputDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Input Manual'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textInputAction: TextInputAction.search,
+        decoration: const InputDecoration(
+          hintText: 'Barcode (13 digit) atau nama produk',
+          border: OutlineInputBorder(),
+        ),
+        onSubmitted: (value) => Navigator.of(context).pop(value),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Batal'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: const Text('Cari'),
+        ),
+      ],
     );
   }
 }
