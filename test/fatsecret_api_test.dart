@@ -258,6 +258,47 @@ void main() {
       expect(FatSecretApi.firstFoodId(result), '123');
     });
 
+    test('bentuk live v5: foods_search.results.food (Nutella)', () {
+      // Fixture dari respons live 2026-11-20, dipotong ke field
+      // yang dipakai parser.
+      final result = <String, dynamic>{
+        'foods_search': {
+          'max_results': '5',
+          'total_results': '33',
+          'page_number': '0',
+          'results': {
+            'food': [
+              {
+                'food_id': '3471554',
+                'food_name': 'Hazelnut Spread',
+                'brand_name': 'Nutella',
+              },
+              {
+                'food_id': '66929165',
+                'food_name': 'Biscuits',
+                'brand_name': 'Nutella',
+              },
+            ],
+          },
+        },
+      };
+
+      expect(FatSecretApi.firstFoodId(result), '3471554');
+    });
+
+    test('bentuk live v5 satu hasil: food berupa satu map', () {
+      final result = <String, dynamic>{
+        'foods_search': {
+          'total_results': '1',
+          'results': {
+            'food': {'food_id': '3471554', 'food_name': 'Hazelnut Spread'},
+          },
+        },
+      };
+
+      expect(FatSecretApi.firstFoodId(result), '3471554');
+    });
+
     test('tidak ada hasil / error: null', () {
       expect(
         FatSecretApi.firstFoodId(<String, dynamic>{

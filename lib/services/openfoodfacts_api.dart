@@ -1,7 +1,12 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
-/// Fallback TERAKHIR rantai scan (opsi A): Open Food Facts API v3.
+import 'proxy_config.dart';
+
+/// Fallback TERAKHIR rantai scan: Open Food Facts API v3, dipanggil
+/// lewat **proxy server NutriBuddy** (lihat [ProxyConfig]) — OFF
+/// sendiri publik tanpa kunci, tapi tetap lewat proxy supaya aplikasi
+/// cuma bicara ke satu server.
 ///
 /// Dipakai hanya bila FatSecret tidak menemukan produk — baik lewat
 /// endpoint barcode (Premier) maupun rantai FoodBase -> search.
@@ -17,8 +22,6 @@ import 'package:http/http.dart' as http;
 /// OFF ikut dipetakan (FatSecret tidak menyediakannya), jadi Data
 /// Quality Indicator hasil OFF bisa lebih tinggi dari hasil FatSecret.
 class OpenFoodFactsApi {
-  static const String _base = 'https://world.openfoodfacts.org/api/v3';
-
   /// Cari produk berdasarkan barcode (GTIN-13 / EAN-13).
   /// `null` bila tidak ditemukan, respons bukan 200, atau jaringan
   /// bermasalah (OFF kadang 503) — pemanggil sudah tidak punya
@@ -27,20 +30,13 @@ class OpenFoodFactsApi {
     String barcode,
   ) async {
     final uri = Uri.parse(
-      '$_base/product/$barcode',
-    ).replace(queryParameters: {
-      'lc': 'id',
-      'cc': 'id',
-      'fields':
-          'product_name,generic_name,brands,quantity,ingredients_text,'
-          'selected_images,image_url,nutriments',
-    });
+      '${ProxyConfig.baseUrl}/off/product/$barcode',
+    );
 
     try {
-      final response = await http.get(
-        uri,
-        headers: {'User-Agent': 'NutriBuddy/1.0'},
-      ).timeout(const Duration(seconds: 20));
+      final response = await http
+          .get(uri, headers: ProxyConfig.headers)
+          .timeout(const Duration(seconds: 20));
 
       if (response.statusCode != 200) {
         return null;
@@ -51,7 +47,11 @@ class OpenFoodFactsApi {
 
       // OFF v3: status "success" bila ketemu ("failure" bila tidak).
       // (v2 dulu memakai status 1/0 — terima keduanya untuk jaga-jaga.)
-      if (result['status'] != 'success' && result['status'] != 1) {
+      // Bila `status` tidak ada (mis. lewat proxy), cukup periksa
+      // ada tidaknya map `product`.
+      if (result['status'] != null &&
+          result['status'] != 'success' &&
+          result['status'] != 1) {
         return null;
       }
 

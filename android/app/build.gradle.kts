@@ -31,8 +31,20 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // Anti-tamper lapis 1: R8 mengecilkan + mengacak nama kode
+            // (class/method/field) dan membuang resource tak terpakai.
+            // Ini menaikkan biaya reverse engineering, BUKAN membuatnya
+            // mustahil — string dan logika tetap bisa dibaca JADX/Ghidra.
+            // Harus bareng `--obfuscate --split-debug-info` di bawah.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            // TODO: Ganti signing debug dengan keystore release sendiri
+            // sebelum distribusi (lihat README proxy / SECURITY).
+            // Signing dengan debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
