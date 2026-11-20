@@ -3,37 +3,38 @@ import 'package:http/http.dart' as http;
 
 import 'foodbase_api.dart';
 import 'openfoodfacts_api.dart';
+import 'proxy_config.dart';
 
 /// Sumber data gizi NutriBuddy: **FatSecret Platform API** (utama),
-/// dengan **Open Food Facts** sebagai fallback terakhir.
+/// dengan **Open Food Facts** sebagai fallback terakhir — semuanya
+/// lewat **proxy server NutriBuddy** (lihat [ProxyConfig]).
 ///
 /// Alur per scan:
-/// 1. Minta access token OAuth 2.0 (client credentials) ke
-///    `oauth.fatsecret.com/connect/token`, di-cache sampai hampir kedaluwarsa.
-/// 2. Coba cari produk lewat barcode (GTIN-13) ke
-///    `platform.fatsecret.com/rest/food/barcode/find-by-id/v2` —
-///    endpoint ini **PREMIER-exclusive** (butuh scope `barcode`).
-///    Akun Basic (gratis) TIDAK bisa memakainya, jadi bila endpoint
-///    ini mengembalikan error / tidak menemukan produk, lanjut ke
-///    rantai fallback (langkah 3–5).
-/// 3. `FoodBaseApi` mengubah barcode jadi nama + merek produk.
-/// 4. Nama itu dicari di FatSecret lewat `foods/search/v5`
-///    (scope `basic`, bisa dipakai akun gratis) — diambil hasil
-///    pertama.
-/// 5. Detail gizi hasil itu diambil lewat `food/v5`, lalu dipetakan
-///    ke bentuk map yang sama seperti sebelumnya, supaya
-///    `ProductResultPage` tidak perlu diubah: nama, merek, jumlah,
-///    foto, dan `nutriments` per 100 g.
-///    (Bila akun nanti naik ke Premier, langkah 2 langsung berhasil
-///    dan rantai fallback tidak terpakai.)
-/// 6. Bila FatSecret tetap tidak menemukan produk, coba
-///    `OpenFoodFactsApi` langsung by barcode. OFF adalah fallback
-///    TERAKHIR karena datanya disumbang pengguna (kualitas tidak
-///    seragam), tapi cakupannya produk lokal Indonesia (kode 899...)
-///    yang FatSecret belum tentu punya — mis. Teh Botol Sosro
-///    original dan Kopiko / Torabika Cappuccino.
+/// 1. Coba cari produk lewat barcode (GTIN-13) ke proxy
+///    `/fatsecret/food/barcode/find-by-id/v2` — proxy yang meminta
+///    token scope `barcode` ke FatSecret. Akun Premier langsung
+///    berhasil di sini.
+/// 2. `FoodBaseApi` mengubah barcode jadi nama + merek produk
+///    (lewat proxy juga).
+/// 3. Nama itu dicari di FatSecret lewat proxy
+///    `/fatsecret/foods/search/v5` — diambil hasil pertama.
+/// 4. Detail gizi hasil itu diambil lewat proxy `/fatsecret/food/v5`,
+///    lalu dipetakan ke bentuk map yang sama seperti sebelumnya,
+///    supaya `ProductResultPage` tidak perlu diubah: nama, merek,
+///    jumlah, foto, dan `nutriments` per 100 g.
+/// 5. Bila FatSecret tetap tidak menemukan produk, coba
+///    `OpenFoodFactsApi` langsung by barcode (lewat proxy).
+///    OFF adalah fallback TERAKHIR karena datanya disumbang pengguna
+///    (kualitas tidak seragam), tapi cakupannya produk lokal Indonesia
+///    (kode 899...) yang FatSecret belum tentu punya — mis. Teh Botol
+///    Sosro original dan Kopiko / Torabika Cappuccino.
 ///
 /// CATATAN:
+/// - Dulu file ini meminta token OAuth 2.0 langsung dari aplikasi
+///   (client id/secret di `--dart-define`). Itu sudah DIHAPUS:
+///   token diminta server proxy, aplikasi tidak pernah memegang
+///   kredensial provider apa pun. Satu-satunya yang dikirim aplikasi
+///   adalah `X-Proxy-Key` (lihat [ProxyConfig]).
 /// - FatSecret mengembalikan gizi **per sajian** (`servings`), bukan per
 ///   100 g. Kode ini memakai sajian "100 g" bila ada, kalau tidak
 ///   mengonversi dari sajian bermetrik gram (`metric_serving_unit: g`).
@@ -43,85 +44,143 @@ import 'openfoodfacts_api.dart';
 ///   `ingredients_text` selalu kosong dan Data Quality Indicator
 ///   maksimal 4/5.
 /// - Natrium FatSecret dalam **mg**, dikonversi ke gram di sini.
-/// - Kredensial TIDAK BOLEH di-hardcode / di-commit. Isi saat build/run:
-///   `flutter run --dart-define=FATSECRET_CLIENT_ID=xxx
-///   --dart-define=FATSECRET_CLIENT_SECRET=yyy
-///   --dart-define=FOODBASE_API_KEY=zzz`
+/// - Bila proxy tidak bisa dijangkau / upstream gagal, method di sini
+///   mengembalikan `null` (bukan melempar) supaya pemanggil bisa
+///   menampilkan "produk tidak ditemukan" — kecuali [searchProducts]
+///   dan [getProductByFoodId] yang melempar supaya UI pencarian
+///   manual bisa membedakan gagal jaringan vs tidak ada hasil.
 class FatSecretApi {
-  static const String _tokenUrl =
-      'https://oauth.fatsecret.com/connect/token';
-  static const String _apiBase = 'https://platform.fatsecret.com/rest';
+  /// GET JSON dari proxy. Melempar bila status bukan 200 atau body
+  /// bukan JSON object.
+  static Future<Map<String, dynamic>> _getJson(Uri uri) async {
+    final response = await http
+        .get(uri, headers: ProxyConfig.headers)
+        .timeout(const Duration(seconds: 20));
 
-  static const String _clientId =
-      String.fromEnvironment('FATSECRET_CLIENT_ID');
-  static const String _clientSecret =
-      String.fromEnvironment('FATSECRET_CLIENT_SECRET');
+    if (response.statusCode != 200) {
+      throw Exception(
+        'Proxy menolak permintaan. '
+        'Kode: ${response.statusCode}. ${_errorText(response.body)}',
+      );
+    }
 
-  static String? _accessToken;
-  static DateTime? _tokenExpiresAt;
+    final data = jsonDecode(utf8.decode(response.bodyBytes));
+
+    if (data is! Map<String, dynamic>) {
+      throw Exception('Proxy mengembalikan respons yang tidak dikenal.');
+    }
+
+    return data;
+  }
 
   /// Cari produk berdasarkan barcode. Mengembalikan map produk dalam
   /// format yang dimengerti `ProductResultPage`, atau `null` bila
-  /// barcode tidak ditemukan di semua sumber.
+  /// barcode tidak ditemukan di semua sumber (atau proxy/upstream
+  /// gagal).
   ///
   /// Urutan: (1) endpoint barcode FatSecret — langsung berhasil bila
   /// akun Premier; (2) rantai fallback FoodBase -> `foods/search/v5`
-  /// -> `food/v5`, yang jalan di akun Basic; (3) Open Food Facts
-  /// langsung by barcode — jaring pengaman terakhir untuk produk
-  /// lokal yang tidak ada di FatSecret.
+  /// -> `food/v5`; (3) Open Food Facts langsung by barcode.
   static Future<Map<String, dynamic>?> getProductByBarcode(
     String barcode,
   ) async {
-    final token = await _fetchAccessToken();
-
-    // 1. Jalur langsung (Premier): barcode -> food.
-    final direct = await _getByBarcodeEndpoint(token, barcode);
-
-    if (direct != null) {
-      return direct;
+    // 1. Jalur langsung (Premier): barcode -> food. Gagal (scope,
+    // whitelist, produk tidak ada, proxy down) -> lanjut fallback,
+    // jangan gagalkan seluruh lookup.
+    try {
+      final direct = await _getByBarcodeEndpoint(barcode);
+      if (direct != null) return direct;
+    } catch (_) {
+      // Lanjut ke rantai fallback.
     }
 
-    // 2. Rantai fallback (Basic): barcode -> nama (FoodBase) ->
+    // 2. Rantai fallback: barcode -> nama (FoodBase) ->
     // search FatSecret -> detail food.
-    final resolved = await FoodBaseApi.resolveProduct(
-      _toGtin13(barcode),
-    );
+    try {
+      final resolved = await FoodBaseApi.resolveProduct(
+        _toGtin13(barcode),
+      );
 
-    if (resolved != null) {
-      final name = resolved['name']!;
-      final brand = resolved['brand'];
-      final query =
-          (brand == null || brand.isEmpty) ? name : '$brand $name';
+      if (resolved != null) {
+        final name = resolved['name']!;
+        final brand = resolved['brand'];
+        final query =
+            (brand == null || brand.isEmpty) ? name : '$brand $name';
 
-      final foodId = await _searchFoodId(token, query);
+        final foodId = await _searchFoodId(query);
 
-      if (foodId != null) {
-        final food = await _getFoodById(token, foodId);
+        if (foodId != null) {
+          final food = await _getFoodById(foodId);
 
-        if (food != null) {
-          return toProductMap(food, barcode);
+          if (food != null) {
+            return toProductMap(food, barcode);
+          }
         }
       }
+    } catch (_) {
+      // Lanjut ke fallback terakhir.
     }
 
     // 3. Fallback terakhir: Open Food Facts langsung by barcode —
     // cakupan produk lokal Indonesia (kode 899...) yang FatSecret
-    // belum tentu punya. Dipanggil terakhir karena data OFF
-    // disumbang pengguna (kualitas tidak seragam).
+    // belum tentu punya.
     return OpenFoodFactsApi.getProductByBarcode(barcode);
   }
 
-  /// Jalur langsung: `food/barcode/find-by-id/v2`.
+  /// Cari produk berdasarkan NAMA (untuk Input Manual).
+  /// Mengembalikan daftar hasil (`food_id`, `food_name`,
+  /// `brand_name`), bisa kosong bila tidak ada hasil. Melempar bila
+  /// proxy gagal.
+  static Future<List<Map<String, String>>> searchProducts(
+    String query,
+  ) async {
+    final uri = Uri.parse(
+      '${ProxyConfig.baseUrl}/fatsecret/foods/search/v5',
+    ).replace(queryParameters: {
+      'search_expression': query,
+      'format': 'json',
+      'max_results': '10',
+    });
+
+    final result = await _getJson(uri);
+
+    return parseSearchResults(result);
+  }
+
+  /// Ambil satu produk lengkap dari `food_id` (hasil pencarian nama).
+  /// `null` bila id tidak dikenal. Melempar bila proxy gagal.
+  static Future<Map<String, dynamic>?> getProductByFoodId(
+    String foodId,
+  ) async {
+    final uri = Uri.parse(
+      '${ProxyConfig.baseUrl}/fatsecret/food/v5',
+    ).replace(queryParameters: {
+      'food_id': foodId,
+      'format': 'json',
+      'include_food_images': 'true',
+    });
+
+    final result = await _getJson(uri);
+    final food = result['food'];
+
+    if (food == null || food is! Map<String, dynamic>) {
+      return null;
+    }
+
+    // Tidak ada barcode untuk hasil pencarian nama — kode produk
+    // dikosongkan (halaman hasil menyembunyikan baris barcode).
+    return toProductMap(food, '');
+  }
+
+  /// Jalur langsung: `food/barcode/find-by-id/v2` (lewat proxy).
   /// Mengembalikan map produk bila ketemu, `null` bila tidak ketemu
-  /// ATAU bila endpoint mengembalikan error (mis. akun Basic belum
-  /// punya scope `barcode`, atau IP belum masuk whitelist) — supaya
-  /// pemanggil bisa lanjut ke rantai fallback, bukan langsung gagal.
+  /// ATAU bila endpoint mengembalikan error — supaya pemanggil bisa
+  /// lanjut ke rantai fallback, bukan langsung gagal.
   static Future<Map<String, dynamic>?> _getByBarcodeEndpoint(
-    String token,
     String barcode,
   ) async {
     final uri = Uri.parse(
-      '$_apiBase/food/barcode/find-by-id/v2',
+      '${ProxyConfig.baseUrl}/fatsecret/food/barcode/find-by-id/v2',
     ).replace(queryParameters: {
       'barcode': _toGtin13(barcode),
       'format': 'json',
@@ -131,10 +190,9 @@ class FatSecretApi {
       'include_food_images': 'true',
     });
 
-    final response = await http.get(
-      uri,
-      headers: {'Authorization': 'Bearer $token'},
-    ).timeout(const Duration(seconds: 20));
+    final response = await http
+        .get(uri, headers: ProxyConfig.headers)
+        .timeout(const Duration(seconds: 20));
 
     // FatSecret mengembalikan error (termasuk IP whitelist dan scope)
     // sebagai HTTP 200 dengan body `{"error": {...}}` — bukan 404.
@@ -158,65 +216,28 @@ class FatSecretApi {
 
   /// Cari `food_id` hasil pertama dari `foods/search/v5` untuk [query]
   /// ("Merek Nama" atau nama saja). `null` bila tidak ada hasil.
-  static Future<String?> _searchFoodId(
-    String token,
-    String query,
-  ) async {
-    final uri = Uri.parse(
-      '$_apiBase/foods/search/v5',
-    ).replace(queryParameters: {
-      'search_expression': query,
-      'format': 'json',
-      'max_results': '5',
-    });
+  static Future<String?> _searchFoodId(String query) async {
+    final results = await searchProducts(query);
 
-    final response = await http.get(
-      uri,
-      headers: {'Authorization': 'Bearer $token'},
-    ).timeout(const Duration(seconds: 20));
+    if (results.isEmpty) return null;
 
-    if (response.statusCode != 200) {
-      throw Exception(
-        'FatSecret menolak pencarian. '
-        'Kode: ${response.statusCode}. ${_errorText(response.body)}',
-      );
-    }
-
-    final Map<String, dynamic> result =
-        jsonDecode(utf8.decode(response.bodyBytes));
-
-    return firstFoodId(result);
+    return results.first['food_id'];
   }
 
   /// Ambil satu `food` lengkap dari `food/v5` berdasarkan [foodId].
   /// `null` bila respons tidak membawa food (mis. id tidak dikenal).
   static Future<Map<String, dynamic>?> _getFoodById(
-    String token,
     String foodId,
   ) async {
-    final uri = Uri.parse('$_apiBase/food/v5').replace(
-      queryParameters: {
-        'food_id': foodId,
-        'format': 'json',
-        'include_food_images': 'true',
-      },
-    );
+    final uri = Uri.parse(
+      '${ProxyConfig.baseUrl}/fatsecret/food/v5',
+    ).replace(queryParameters: {
+      'food_id': foodId,
+      'format': 'json',
+      'include_food_images': 'true',
+    });
 
-    final response = await http.get(
-      uri,
-      headers: {'Authorization': 'Bearer $token'},
-    ).timeout(const Duration(seconds: 20));
-
-    if (response.statusCode != 200) {
-      throw Exception(
-        'FatSecret menolak permintaan detail. '
-        'Kode: ${response.statusCode}. ${_errorText(response.body)}',
-      );
-    }
-
-    final Map<String, dynamic> result =
-        jsonDecode(utf8.decode(response.bodyBytes));
-
+    final result = await _getJson(uri);
     final food = result['food'];
 
     if (food == null || food is! Map<String, dynamic>) {
@@ -226,31 +247,58 @@ class FatSecretApi {
     return food;
   }
 
+  /// Parse daftar hasil `foods/search/v5` menjadi
+  /// `[{'food_id', 'food_name', 'brand_name'}]`.
+  /// Dipisah sebagai method publik supaya bisa diuji tanpa jaringan.
+  static List<Map<String, String>> parseSearchResults(
+    Map<String, dynamic> result,
+  ) {
+    final foodsSearch = result['foods_search'];
+    Object? food;
+
+    if (foodsSearch is Map) {
+      final results = foodsSearch['results'];
+      if (results is Map) food = results['food'];
+    }
+
+    // Bentuk lama `foods.food` sebagai fallback.
+    food ??= (result['foods'] is Map)
+        ? (result['foods'] as Map)['food']
+        : null;
+
+    final items = <Map<String, dynamic>>[];
+
+    if (food is Map<String, dynamic>) {
+      items.add(food);
+    } else if (food is List) {
+      items.addAll(food.whereType<Map<String, dynamic>>());
+    }
+
+    return items
+        .map(
+          (item) => {
+            'food_id': item['food_id']?.toString() ?? '',
+            'food_name': item['food_name']?.toString() ?? '',
+            'brand_name': item['brand_name']?.toString() ?? '',
+          },
+        )
+        .where((item) => item['food_id']!.isNotEmpty)
+        .toList();
+  }
+
   /// Ambil `food_id` hasil pertama dari respons `foods/search/v5`.
   /// Dipisah sebagai method publik supaya bisa diuji tanpa kredensial
   /// dan tanpa jaringan. `food` bisa berupa satu map atau list.
+  ///
+  /// Bentuk live (dites 2026-11-20): `foods_search.results.food`
+  /// (list, atau satu map bila cuma satu hasil). Bentuk lama
+  /// `foods.food` tetap didukung sebagai fallback.
   static String? firstFoodId(Map<String, dynamic> result) {
-    final foods = result['foods'];
+    final results = parseSearchResults(result);
 
-    if (foods is! Map) {
-      return null;
-    }
+    if (results.isEmpty) return null;
 
-    final food = foods['food'];
-
-    if (food is Map<String, dynamic>) {
-      return food['food_id']?.toString();
-    }
-
-    if (food is List && food.isNotEmpty) {
-      final first = food.first;
-
-      if (first is Map<String, dynamic>) {
-        return first['food_id']?.toString();
-      }
-    }
-
-    return null;
+    return results.first['food_id'];
   }
 
   /// Barcode harus GTIN-13 (13 digit, diisi nol di depan bila kurang).
@@ -281,60 +329,6 @@ class FatSecretApi {
     }
 
     return body.length > 200 ? '${body.substring(0, 200)}…' : body;
-  }
-
-  /// Minta (atau pakai ulang) access token OAuth 2.0 client credentials.
-  static Future<String> _fetchAccessToken() async {
-    if (_accessToken != null &&
-        _tokenExpiresAt != null &&
-        DateTime.now().isBefore(
-          _tokenExpiresAt!.subtract(const Duration(minutes: 5)),
-        )) {
-      return _accessToken!;
-    }
-
-    if (_clientId.isEmpty || _clientSecret.isEmpty) {
-      throw Exception(
-        'Kredensial FatSecret belum diatur. Jalankan aplikasi dengan '
-        '--dart-define=FATSECRET_CLIENT_ID=... '
-        '--dart-define=FATSECRET_CLIENT_SECRET=...',
-      );
-    }
-
-    final basic = base64Encode(utf8.encode('$_clientId:$_clientSecret'));
-
-    final response = await http.post(
-      Uri.parse(_tokenUrl),
-      headers: {
-        'Authorization': 'Basic $basic',
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: 'grant_type=client_credentials&scope=basic',
-    ).timeout(const Duration(seconds: 20));
-
-    if (response.statusCode != 200) {
-      throw Exception(
-        'Gagal login ke FatSecret. '
-        'Kode: ${response.statusCode}. ${_errorText(response.body)}',
-      );
-    }
-
-    final Map<String, dynamic> data = jsonDecode(response.body);
-
-    final token = data['access_token']?.toString();
-
-    if (token == null || token.isEmpty) {
-      throw Exception('FatSecret tidak mengembalikan access token.');
-    }
-
-    _accessToken = token;
-
-    final expiresIn =
-        int.tryParse(data['expires_in']?.toString() ?? '') ?? 86400;
-
-    _tokenExpiresAt = DateTime.now().add(Duration(seconds: expiresIn));
-
-    return token;
   }
 
   /// Petakan satu food FatSecret ke map produk yang dimengerti

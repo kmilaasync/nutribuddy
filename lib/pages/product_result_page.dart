@@ -1,15 +1,39 @@
 
 import 'package:flutter/material.dart';
 
+import '../services/nutrition_grade.dart';
+
 class ProductResultPage extends StatelessWidget {
   final String barcode;
   final Map<String, dynamic> product;
+
+  /// Asal analisis: 'barcode' | 'galeri' | 'ocr' | 'manual'.
+  /// Menentukan label sumber yang ditampilkan (OCR tidak punya
+  /// barcode, hasil pencarian nama juga tidak).
+  final String source;
 
   const ProductResultPage({
     super.key,
     required this.barcode,
     required this.product,
+    this.source = 'barcode',
   });
+
+  /// Label sumber di bawah nama produk.
+  String? get sourceLabel {
+    switch (source) {
+      case 'ocr':
+        return 'Sumber: Foto label gizi (OCR)';
+      case 'manual':
+        return barcode.isEmpty
+            ? 'Sumber: Pencarian nama'
+            : 'Barcode: $barcode';
+      case 'galeri':
+        return 'Barcode: $barcode (dari foto galeri)';
+      default:
+        return 'Barcode: $barcode';
+    }
+  }
 
   static const Color navy = Color(0xFF172F59);
   static const Color background = Color(0xFFF4F7FF);
@@ -215,13 +239,14 @@ class ProductResultPage extends StatelessWidget {
 
                     const SizedBox(height: 8),
 
-                    Text(
-                      'Barcode: $barcode',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey,
+                    if (sourceLabel != null)
+                      Text(
+                        sourceLabel!,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -281,6 +306,10 @@ class ProductResultPage extends StatelessWidget {
                     nutrientRow(
                       'Protein',
                       nutrientValue('proteins'),
+                    ),
+                    nutrientRow(
+                      'Serat',
+                      nutrientValue('fiber'),
                     ),
                     nutrientRow(
                       'Natrium',
@@ -351,25 +380,19 @@ class ProductResultPage extends StatelessWidget {
 
               const SizedBox(height: 20),
 
-              // Tahap pengembangan analisis
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE7F0FF),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: const Text(
-                  'Informasi kandungan gizi berhasil diambil. '
-                  'Nutrition Grade A-E dan Nutrition Traffic '
-                  'Light akan diaktifkan setelah mesin '
-                  'penilaian NutriBuddy selesai dikembangkan.',
-                  style: TextStyle(
-                    color: navy,
-                    fontSize: 13,
-                  ),
+              // Nutrition Grade & Traffic Light
+              const Text(
+                'Nutrition Grade & Traffic Light',
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.bold,
+                  color: navy,
                 ),
               ),
+
+              const SizedBox(height: 10),
+
+              _GradeSection(nutrition: nutrition),
             ],
           ),
         ),
@@ -415,6 +438,167 @@ class ProductResultPage extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Kartu Nutrition Grade A–E + Traffic Light.
+///
+/// Grade dihitung [NutritionGrade] dari nutrisi per 100 g; bila data
+/// kurang, tampil penjelasan kenapa belum bisa dinilai (bukan grade
+/// palsu).
+class _GradeSection extends StatelessWidget {
+  final Map<String, dynamic> nutrition;
+
+  const _GradeSection({required this.nutrition});
+
+  static const Map<String, Color> _gradeColors = {
+    'A': Color(0xFF2E9E5B),
+    'B': Color(0xFF7AC74F),
+    'C': Color(0xFFF2C230),
+    'D': Color(0xFFF08A24),
+    'E': Color(0xFFE4572E),
+  };
+
+  static const Map<TrafficLevel, Color> _lightColors = {
+    TrafficLevel.green: Color(0xFF2E9E5B),
+    TrafficLevel.amber: Color(0xFFF2C230),
+    TrafficLevel.red: Color(0xFFE4572E),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final assessment = NutritionGrade.assess(nutrition);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: assessment.grade == null
+          ? Text(
+              assessment.explanation,
+              style: const TextStyle(
+                color: ProductResultPage.navy,
+                fontSize: 13,
+              ),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color: _gradeColors[assessment.grade],
+                        shape: BoxShape.circle,
+                      ),
+                      child: Center(
+                        child: Text(
+                          assessment.grade!,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 28,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Nutrition Grade ${assessment.grade}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 17,
+                              color: ProductResultPage.navy,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Skor penilaian: ${assessment.score} '
+                            '(makin kecil makin baik)',
+                            style: const TextStyle(
+                              color: Colors.grey,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (assessment.lights.isNotEmpty) ...[
+                  const SizedBox(height: 18),
+                  const Text(
+                    'Traffic Light (per 100 g)',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                      color: ProductResultPage.navy,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  for (final light in assessment.lights)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 14,
+                            height: 14,
+                            decoration: BoxDecoration(
+                              color: _lightColors[light.level],
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              light.label,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                color: ProductResultPage.navy,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            '${light.value.toStringAsFixed(light.value.truncateToDouble() == light.value ? 0 : 1)} ${light.unit}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: ProductResultPage.navy,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            light.level.label,
+                            style: TextStyle(
+                              color: _lightColors[light.level],
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 12),
+                Text(
+                  assessment.explanation,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Colors.grey,
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }
