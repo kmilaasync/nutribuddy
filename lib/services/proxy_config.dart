@@ -15,7 +15,7 @@ class ProxyConfig {
   /// `--dart-define=PROXY_BASE_URL=https://xxx.up.railway.app`
   static const String baseUrl = String.fromEnvironment(
     'PROXY_BASE_URL',
-    defaultValue: 'https://nutribuddy-proxy-production.up.railway.app',
+    defaultValue: 'https://nutribuddy-proxy.rohandhika.workers.dev',
   );
 
   /// Kunci gerbang proxy. Diisi saat build release:
