@@ -99,21 +99,36 @@ test/
 
 ### API key yang dibutuhkan
 
-| Key | Didapat di | Keterangan |
-|---|---|---|
-| `FATSECRET_CLIENT_ID` + `FATSECRET_CLIENT_SECRET` | [platform.fatsecret.com](https://platform.fatsecret.com/) | OAuth 2.0 client credentials, `scope=basic`. Endpoint barcode butuh scope `barcode` (Premier); akun Basic memakai rantai fallback dan wajib whitelist IP (perubahan whitelist aktif maks. 24 jam). |
-| `FOODBASE_API_KEY` | [foodbase.dev](https://foodbase.dev/) | Free 100 request/hari, tanpa kartu kredit. |
+Aplikasi **tidak** memegang kredensial FatSecret/FoodBase. Semua
+panggilan ke FatSecret, FoodBase, dan Open Food Facts lewat proxy
+NutriBuddy (Cloudflare Worker,
+`https://nutribuddy-proxy.rohandhika.workers.dev`), yang memegang
+secret provider di sisi server. Aplikasi hanya butuh satu key gerbang:
+
+| Key | Keterangan |
+|---|---|
+| `PROXY_API_KEY` | Key gerbang proxy, dikirim aplikasi sebagai header `X-Proxy-Key`. Minta ke pemilik proxy; jangan pernah di-hardcode / di-commit. |
 
 ### Langkah
+
+Salin `secrets.example.json` menjadi `secrets.json` (sudah
+di-gitignore) lalu isi `PROXY_API_KEY` di dalamnya:
 
 ```bash
 git clone https://github.com/kmilaasync/nutribuddy.git
 cd nutribuddy
+cp secrets.example.json secrets.json
+# edit secrets.json, isi PROXY_API_KEY
 flutter pub get
-flutter run \
-  --dart-define=FATSECRET_CLIENT_ID=xxx \
-  --dart-define=FATSECRET_CLIENT_SECRET=yyy \
-  --dart-define=FOODBASE_API_KEY=zzz
+flutter run -d <id-perangkat> --dart-define-from-file=secrets.json
+```
+
+Build APK release:
+
+```bash
+flutter build apk --release --obfuscate \
+  --split-debug-info=build/debug-info \
+  --dart-define-from-file=secrets.json
 ```
 
 Izin Android yang dipakai: `INTERNET` + `CAMERA`
